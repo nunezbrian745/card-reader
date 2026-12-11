@@ -1,0 +1,4 @@
+.DS_Store
+Thumbs.db
+# 别把自己读的书误提交进仓库
+*.txt

@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>卡片阅读器 · Card Reader</title>
+<meta name="description" content="一个把文字叠成一扇卡片的本地阅读器。导入 TXT，滑动翻页，文件不出浏览器。">
+<style>
+  :root{
+    --radius:28px;
+    --ease:cubic-bezier(.22,1.18,.36,1);
+    --font-size:18px;
+  }
+  [data-theme="paper"]{
+    --bg:#ece4d4; --bg2:#f4eee0; --card:#fbf6ea; --ink:#3b332a; --muted:#8a7d6b;
+    --line:#ddd0b8; --accent:#a9683f; --accent-ink:#fff8ee;
+    --shadow:0 24px 50px rgba(84,62,35,.22),0 4px 12px rgba(84,62,35,.12);
+    --shadow-sm:0 10px 26px rgba(84,62,35,.16);
+  }
+  [data-theme="light"]{
+    --bg:#e9ebf0; --bg2:#f6f7f9; --card:#ffffff; --ink:#23262d; --muted:#7b8190;
+    --line:#dde0e7; --accent:#3d63dd; --accent-ink:#ffffff;
+    --shadow:0 24px 50px rgba(30,38,66,.18),0 4px 12px rgba(30,38,66,.10);
+    --shadow-sm:0 10px 26px rgba(30,38,66,.13);
+  }
+  [data-theme="dark"]{
+    --bg:#14161c; --bg2:#1b1e26; --card:#232733; --ink:#e3e6ee; --muted:#8d94a6;
+    --line:#333949; --accent:#8aa6ff; --accent-ink:#14161c;
+    --shadow:0 24px 50px rgba(0,0,0,.5),0 4px 12px rgba(0,0,0,.35);
+    --shadow-sm:0 10px 26px rgba(0,0,0,.4);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    margin:0;color:var(--ink);
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+    background:radial-gradient(120% 90% at 50% 0%,var(--bg2),var(--bg));
+    overflow:hidden;transition:background .3s,color .3s;
+  }
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  .hidden{display:none!important}
+
+  /* ---------- 书架 ---------- */
+  #shelf{height:100%;overflow-y:auto;padding:28px 20px calc(28px + env(safe-area-inset-bottom))}
+  .shelf-inner{max-width:560px;margin:0 auto}
+  .brand{text-align:center;margin:18px 0 6px}
+  .brand .fan{position:relative;height:74px;width:120px;margin:0 auto 10px}
+  .brand .fan i{position:absolute;left:50%;top:6px;width:46px;height:64px;margin-left:-23px;
+    background:var(--card);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow-sm)}
+  .brand .fan i:nth-child(1){transform:translateX(-30px) rotate(-13deg)}
+  .brand .fan i:nth-child(2){transform:translateX(30px) rotate(13deg)}
+  .brand .fan i:nth-child(3){transform:translateY(-4px)}
+  .brand h1{margin:0;font-size:30px;letter-spacing:.14em;font-weight:650}
+  .brand p{margin:8px 0 0;color:var(--muted);font-size:14px;letter-spacing:.06em}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:22px;
+    box-shadow:var(--shadow-sm);padding:20px;margin-top:20px}
+  .panel h2{margin:0 0 12px;font-size:16px}
+  .big-btn{display:block;width:100%;padding:15px;border-radius:15px;text-align:center;
+    background:var(--accent);color:var(--accent-ink);font-size:16px;font-weight:600;letter-spacing:.08em}
+  .ghost-btn{display:block;width:100%;padding:13px;border-radius:15px;text-align:center;
+    border:1.5px dashed var(--line);color:var(--muted);font-size:15px;margin-top:12px}
+  .ghost-btn:active,.big-btn:active{transform:scale(.985)}
+  #drop-hint{text-align:center;color:var(--muted);font-size:12.5px;margin:10px 0 0}
+  body.dragging #shelf{outline:3px dashed var(--accent);outline-offset:-12px}
+  textarea,input[type="text"]{width:100%;border:1px solid var(--line);border-radius:13px;
+    background:var(--bg2);color:var(--ink);padding:12px 14px;font:inherit;font-size:15px;outline:none}
+  textarea{height:110px;resize:vertical;line-height:1.7}
+  input[type="text"]{margin-bottom:10px}
+  textarea:focus,input[type="text"]:focus{border-color:var(--accent)}
+  #resume .meta{color:var(--muted);font-size:13px;margin:4px 0 14px}
+  /* 书架全展（简洁版）：纯 CSS 书封 + 木质层板，书籍由弹簧弹入 */
+  .shelf-display{padding:20px 14px 14px;overflow:hidden}
+  .shelf-books{display:flex;justify-content:center;align-items:flex-end;gap:18px;
+    padding:8px 8px 0;min-height:176px;position:relative;z-index:2}
+  .shelf-plank{height:16px;border-radius:6px;margin-top:-2px;
+    background:linear-gradient(180deg,#e3d3b8,#c4a97e);
+    box-shadow:0 10px 20px rgba(68,45,22,.20),inset 0 1px 0 rgba(255,255,255,.4)}
+  [data-theme="dark"] .shelf-plank{background:linear-gradient(180deg,#3a3129,#26201b);
+    box-shadow:0 10px 20px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08)}
+  .shelf-book{position:relative;flex:0 1 128px;width:128px;height:168px;text-align:left;
+    border-radius:5px 12px 12px 5px;border:1px solid rgba(0,0,0,.14);overflow:hidden;
+    color:#fff;padding:18px 12px 14px 22px;display:flex;flex-direction:column;gap:8px;
+    transform-origin:50% 94%;will-change:transform;cursor:pointer;
+    box-shadow:-3px 5px 13px rgba(0,0,0,.20),4px 0 0 rgba(255,255,255,.55),6px 2px 0 rgba(0,0,0,.09)}
+  .shelf-book::before{content:"";position:absolute;inset:0 auto 0 0;width:14px;
+    background:linear-gradient(90deg,rgba(0,0,0,.30),rgba(255,255,255,.22) 34%,rgba(0,0,0,.16) 64%,rgba(255,255,255,.10) 84%,transparent)}
+  .shelf-book::after{content:"";position:absolute;right:-34px;top:-28px;width:96px;height:96px;
+    border-radius:50%;background:rgba(255,255,255,.16)}
+  .shelf-book b{font-size:16px;line-height:1.45;letter-spacing:.04em;position:relative;z-index:1;
+    display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+  .shelf-book small{margin-top:auto;font-size:11.5px;opacity:.86;position:relative;z-index:1;line-height:1.5}
+  .book-recent{background:linear-gradient(150deg,#315a7d,#6d9bb8)}
+  .book-sample{background:linear-gradient(150deg,#7a4a2b,#c08a4e)}
+  .book-import{background:linear-gradient(150deg,#365f50,#6f9a7d)}
+  @media (max-width:420px){.shelf-books{gap:11px}.shelf-book{height:154px;padding:15px 9px 12px 19px}
+    .shelf-book b{font-size:14.5px}}
+  .privacy{text-align:center;color:var(--muted);font-size:12.5px;margin:22px 6px 0;line-height:1.8}
+
+  /* ---------- 阅读 ---------- */
+  #reader{height:100%;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;gap:6px;padding:12px 14px 4px;
+    padding-top:calc(12px + env(safe-area-inset-top));max-width:760px;width:100%;margin:0 auto}
+  header .title{flex:1;text-align:center;font-size:15px;font-weight:600;letter-spacing:.06em;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .icon-btn{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;
+    color:var(--muted);font-size:17px;flex:none}
+  .icon-btn:active{background:var(--card)}
+  #stage{flex:1;position:relative;touch-action:none;user-select:none;-webkit-user-select:none;min-height:0}
+  .card{
+    position:absolute;left:50%;top:50%;
+    width:min(82vw,520px);height:min(calc(100% - 88px),700px);
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    box-shadow:var(--shadow);
+    padding:34px 30px 46px;
+    /* 折扇支点在卡片下方：绕扇轴转，而不是绕卡片中心转。
+       原型小卡用 136%，阅读卡大得多，收敛到 112% 避免甩出屏幕 */
+    transform-origin:50% 112%;
+    will-change:transform,opacity;overflow:hidden;cursor:grab;
+  }
+  .card.dragging{cursor:grabbing}
+  .card .text{
+    font-family:"Songti SC","STSong","SimSun","Noto Serif SC",serif;
+    font-size:var(--font-size);line-height:1.88;letter-spacing:.02em;
+    white-space:pre-wrap;word-break:break-word;height:100%;overflow:hidden;
+  }
+  .card .pageno{position:absolute;left:0;right:0;bottom:16px;text-align:center;
+    color:var(--muted);font-size:12px;letter-spacing:.2em}
+  footer{position:relative;z-index:5;max-width:760px;width:100%;margin:0 auto;padding:6px 20px calc(16px + env(safe-area-inset-bottom))}
+  .progress-row{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12.5px}
+  .progress-row span{flex:none;min-width:64px}
+  .progress-row span:last-child{text-align:right;min-width:44px}
+  input[type="range"]{flex:1;accent-color:var(--accent);height:28px}
+  .nav-row{display:flex;justify-content:center;gap:14px;margin-top:2px}
+  .nav-btn{padding:10px 26px;border-radius:999px;background:var(--card);border:1px solid var(--line);
+    box-shadow:var(--shadow-sm);font-size:14.5px;letter-spacing:.1em}
+  .nav-btn:disabled{opacity:.38;box-shadow:none}
+  .nav-btn:active:not(:disabled){transform:scale(.96)}
+
+  /* ---------- 抽屉 / 设置 ---------- */
+  .scrim{position:fixed;inset:0;background:rgba(20,16,10,.38);opacity:0;pointer-events:none;
+    transition:opacity .25s;z-index:40}
+  .scrim.open{opacity:1;pointer-events:auto}
+  .sheet{position:fixed;left:50%;bottom:0;transform:translate(-50%,105%);z-index:50;
+    width:min(100vw,560px);max-height:76vh;display:flex;flex-direction:column;
+    background:var(--card);border-radius:26px 26px 0 0;box-shadow:var(--shadow);
+    transition:transform .38s var(--ease);padding:10px 22px calc(22px + env(safe-area-inset-bottom))}
+  .sheet.open{transform:translate(-50%,0)}
+  .sheet .grab{width:42px;height:5px;border-radius:99px;background:var(--line);margin:4px auto 14px;flex:none}
+  .sheet h2{margin:0 0 14px;font-size:17px}
+  #toc-list{overflow-y:auto;margin:0 -6px;padding:0 6px}
+  .toc-item{display:flex;justify-content:space-between;gap:14px;width:100%;text-align:left;
+    padding:13px 8px;border-bottom:1px solid var(--line);font-size:15px}
+  .toc-item small{color:var(--muted);flex:none}
+  .toc-item.now{color:var(--accent);font-weight:650}
+  .jump-row{display:flex;gap:10px;margin-top:16px;flex:none}
+  .jump-row input{flex:1;margin:0}
+  .jump-row button{padding:0 22px;border-radius:13px;background:var(--accent);color:var(--accent-ink);font-weight:600}
+  .set-row{display:flex;align-items:center;justify-content:space-between;padding:12px 0}
+  .set-row .label{font-size:15px}
+  .seg{display:flex;gap:8px}
+  .seg button{padding:9px 16px;border-radius:999px;border:1px solid var(--line);font-size:14px}
+  .seg button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+  .stepper{display:flex;align-items:center;gap:4px}
+  .stepper button{width:40px;height:40px;border-radius:13px;border:1px solid var(--line);font-size:17px}
+  .stepper b{min-width:52px;text-align:center;font-size:15px}
+  #toast{position:fixed;left:50%;bottom:110px;transform:translate(-50%,16px);z-index:60;
+    background:var(--ink);color:var(--bg2);padding:11px 20px;border-radius:999px;font-size:14px;
+    opacity:0;pointer-events:none;transition:.3s;max-width:88vw;text-align:center}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  @media (min-width:700px){
+    .card{padding:46px 48px 52px}
+    header{padding-top:20px}
+  }
+</style>
+</head>
+<body>
+
+<!-- 书架 -->
+<main id="shelf">
+  <div class="shelf-inner">
+    <div class="brand">
+      <div class="fan" aria-hidden="true"><i></i><i></i><i></i></div>
+      <h1>卡片阅读器</h1>
+      <p>把文字叠成一扇卡片，一张一张读</p>
+    </div>
+
+    <section class="panel shelf-display" aria-label="我的书架">
+      <h2>我的书架</h2>
+      <div class="shelf-books" id="shelf-books">
+        <button class="shelf-book book-recent hidden" id="resume-btn" type="button">
+          <b id="resume-title"></b><small id="resume-meta"></small>
+        </button>
+        <button class="shelf-book book-sample" id="sample-btn" type="button">
+          <b>扇子铺的最后一盏灯</b><small>内置示例 · 点开试读</small>
+        </button>
+        <button class="shelf-book book-import" id="pick-btn" type="button">
+          <b>导入 TXT</b><small>UTF-8 / GBK<br>只在本机处理</small>
+        </button>
+      </div>
+      <div class="shelf-plank" aria-hidden="true"></div>
+      <input type="file" id="file" accept=".txt,text/plain" class="hidden">
+      <p id="drop-hint">也可以把 TXT 文件拖到这个页面里</p>
+    </section>
+
+    <section class="panel">
+      <h2>或者粘贴文本</h2>
+      <input type="text" id="paste-title" placeholder="标题（可不填）" maxlength="80">
+      <textarea id="paste-text" placeholder="把想读的文字粘贴到这里……"></textarea>
+      <button class="ghost-btn" id="paste-btn" style="border-style:solid;color:var(--ink)">开始阅读</button>
+    </section>
+
+    <p class="privacy">所有文件只在你自己的浏览器里处理，不会上传到任何服务器。<br>阅读进度和设置保存在本机浏览器中。</p>
+  </div>
+</main>
+
+<!-- 阅读 -->
+<main id="reader" class="hidden">
+  <header>
+    <button class="icon-btn" id="back-btn" aria-label="回到书架">‹</button>
+    <div class="title" id="book-title"></div>
+    <button class="icon-btn" id="toc-btn" aria-label="目录">☰</button>
+    <button class="icon-btn" id="set-btn" aria-label="设置">Aa</button>
+  </header>
+  <div id="stage" aria-label="阅读区，左右滑动翻页"></div>
+  <footer>
+    <div class="progress-row">
+      <span id="page-label"></span>
+      <input type="range" id="slider" min="0" max="0" value="0" aria-label="阅读进度">
+      <span id="percent"></span>
+    </div>
+    <div class="nav-row">
+      <button class="nav-btn" id="prev-btn">‹ 上一页</button>
+      <button class="nav-btn" id="next-btn">下一页 ›</button>
+    </div>
+  </footer>
+</main>
+
+<div class="scrim" id="scrim"></div>
+
+<section class="sheet" id="toc-sheet" aria-label="目录">
+  <div class="grab"></div>
+  <h2>目录</h2>
+  <div id="toc-list"></div>
+  <div class="jump-row">
+    <input type="text" id="jump-input" inputmode="numeric" placeholder="输入页码">
+    <button id="jump-btn">跳转</button>
+  </div>
+</section>
+
+<section class="sheet" id="set-sheet" aria-label="阅读设置">
+  <div class="grab"></div>
+  <h2>阅读设置</h2>
+  <div class="set-row">
+    <span class="label">主题</span>
+    <div class="seg" id="theme-seg">
+      <button data-theme="paper">护眼纸色</button>
+      <button data-theme="light">浅色</button>
+      <button data-theme="dark">深色</button>
+    </div>
+  </div>
+  <div class="set-row">
+    <span class="label">字号</span>
+    <div class="stepper">
+      <button id="font-minus" aria-label="减小字号">−</button>
+      <b id="font-label"></b>
+      <button id="font-plus" aria-label="增大字号">＋</button>
+    </div>
+  </div>
+</section>
+
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+/* ============================================================
+   核心逻辑（分页 / 章节识别）—— 与界面无关，可单独测试
+   ============================================================ */
+// === CORE START ===
+const CHAPTER_RE = /(^|\n)[ \t　]*((?:第[0-9零一二三四五六七八九十百千万两]+[章回卷节篇部][^\n]{0,40})|(?:Chapter[ \t]+\d+[^\n]{0,40})|(?:序章|楔子|尾声|后记|番外[^\n]{0,30}))[ \t　]*(?=\n|$)/gi;
+
+function normalizeText(t){ return String(t).replace(/\r\n?/g,"\n").replace(/^﻿/,""); }
+
+/* 找出所有章节标题：[{title, offset}]，offset 指向标题所在行的行首 */
+function findChapters(text){
+  const out=[]; let m; CHAPTER_RE.lastIndex=0;
+  while((m=CHAPTER_RE.exec(text))!==null){
+    const lineStart = m.index + (m[1] ? m[1].length : 0);
+    out.push({title:m[2].trim(), offset:lineStart});
+    if(m[0].length===0) CHAPTER_RE.lastIndex++;
+  }
+  // 标题太密（多半是误判）时放弃章节识别
+  if(out.length>1 && text.length/out.length < 300) return [];
+  return out;
+}
+
+/* 估算一段文字排出来占多少行：换行、空行都算数，
+   中文按一格、半角字符按半格多一点算。 */
+function fitsEnd(text,start,end,perLine,maxLines){
+  let lines=1,col=0,i=start;
+  while(i<end && text[i]==="\n") i++;          // 页首空行显示时会被去掉
+  for(;i<end;i++){
+    const ch=text[i];
+    if(ch==="\n"){ lines++; col=0; }
+    else{
+      const w=ch.charCodeAt(0)<128?0.55:1;
+      if(col+w>perLine){ lines++; col=w; } else col+=w;
+    }
+    if(lines>maxLines) return i;
+  }
+  return end;
+}
+
+/* 在 [start, start+limit] 内挑一个自然断点，返回断点位置（不含之后的内容） */
+function pickBreak(text,start,limit,end,perLine){
+  let hard=Math.min(start+limit,end);
+  if(perLine) hard=Math.min(hard,fitsEnd(text,start,hard,perLine,Math.max(1,Math.floor(limit/perLine))));
+  if(hard>=end) return end;
+  if(hard<=start) return Math.min(start+1,end);
+  const floor=start+Math.floor((hard-start)*0.55);
+  const win=text.slice(floor,hard);
+  // 依次找：段落空行 > 换行 > 句末标点 > 逗号类
+  const tries=[/\n[ \t　]*\n/g, /\n/g, /[。！？…；」』”’）)]/g, /[，、：]/g];
+  for(const re of tries){
+    let m,last=-1;
+    while((m=re.exec(win))!==null) last=m.index+m[0].length;
+    if(last>0) return floor+last;
+  }
+  let cut=hard;
+  // 不把代理对（生僻字/表情）劈成两半
+  const c=text.charCodeAt(cut-1);
+  if(c>=0xD800 && c<=0xDBFF) cut--;
+  return Math.max(cut,start+1);
+}
+
+/* 分页：保证 pages.map(p=>p.text).join("") === text，一字不丢。
+   limit 是每页最多装的「格数」，perLine 是每行格数（用来把空行算进去）。
+   章节标题处强制另起一页。 */
+function paginate(text,limit,chapters,perLine){
+  text=String(text); limit=Math.max(60,limit|0);
+  if(!text.length) return [{text:"",start:0,end:0}];
+  const cuts=[0];
+  for(const ch of (chapters||[])) if(ch.offset>0 && ch.offset<text.length) cuts.push(ch.offset);
+  cuts.push(text.length);
+  const bounds=[...new Set(cuts)].sort((a,b)=>a-b);
+  const pages=[];
+  for(let s=0;s<bounds.length-1;s++){
+    let pos=bounds[s]; const segEnd=bounds[s+1];
+    while(pos<segEnd){
+      const next=pickBreak(text,pos,limit,segEnd,perLine);
+      pages.push({text:text.slice(pos,next),start:pos,end:next});
+      pos=next;
+    }
+  }
+  return pages.length?pages:[{text:"",start:0,end:0}];
+}
+
+/* 某个字符位置落在哪一页 */
+function pageAtOffset(pages,offset){
+  let lo=0,hi=pages.length-1,ans=0;
+  while(lo<=hi){ const mid=(lo+hi)>>1;
+    if(pages[mid].start<=offset){ ans=mid; lo=mid+1; } else hi=mid-1; }
+  return ans;
+}
+
+function clampPage(i,total){ return Math.min(Math.max(0,i|0),Math.max(0,total-1)); }
+
+/* 内容指纹：标题+长度+抽样哈希，用来对上阅读进度 */
+function bookId(title,text){
+  let h=5381; const step=Math.max(1,Math.floor(text.length/2000));
+  for(let i=0;i<text.length;i+=step) h=((h<<5)+h+text.charCodeAt(i))>>>0;
+  return title+"|"+text.length+"|"+h.toString(36);
+}
+// === CORE END ===
+
+/* ============================================================
+   示例文本（原创）
+   ============================================================ */
+const SAMPLE_TITLE="扇子铺的最后一盏灯";
+const SAMPLE=`第一章 雨夜来客
+
+镇子最老的那条街上，有一间扇子铺。铺子没有招牌，只在门楣上挂着一把褪了色的纸扇，扇面画的是半轮月亮，另一半被雨水洇得看不清了。
+
+守铺子的是个叫阿箬的姑娘。她白天糊扇面，晚上点一盏小灯，把白天剩下的纸边一张一张叠好。纸边叠到一寸厚，她就用线穿起来，压在柜台底下。祖母说过，纸是有记性的，你在它上面写过什么，它都替你记着，哪怕字褪了色。
+
+那天夜里下很大的雨。阿箬正要关门，檐下站了一个人，蓑衣滴着水，手里却小心地护着一只布包。那人说，我想修一把扇子。阿箬把灯挑亮了些，说，进来吧，雨这么大，扇子和人都先烤一烤。
+
+布包打开，里面是一把旧折扇，扇骨断了两根，扇面却干干净净，只写着一行小字：山长水远，各自珍重。
+
+第二章 扇面上的字
+
+阿箬修扇子有个规矩：先看三天，再动手。她说扇子跟人一样，得先弄明白它是怎么坏的，才知道该怎么补。
+
+三天里，她把扇子放在窗边。第一天，她看扇骨，断口很齐，不像摔的，倒像被人攥在手里，攥了很久很久。第二天，她看扇面，纸是好纸，边角却磨得发毛，是常被打开又合上的样子。第三天，她看那行字。字写得克制，一笔一画都不肯多用力，只有最后那个“重”字，收笔时微微抖了一下。
+
+阿箬忽然明白了。这把扇子不是用坏的，是想坏的。有人把一句话带在身上走了很远的路，走到最后，话还是那句话，人却已经不是出发时的那个人了。
+
+她换了扇骨，补了扇面，唯独那行字，一个笔画也没有碰。
+
+第三章 灯还亮着
+
+取扇子那天没有下雨，晚霞把整条街染成了橘红色。那人把扇子打开，看了很久，忽然笑了，说，修得真好，好得像新的一样。阿箬摇头，说，不一样了。新的扇子没有故事，你这把有。
+
+那人走的时候，在柜台上留下了一枚铜钱和一句话。他说，等我把该走的路走完，还回来买一把新扇子，扇面上什么都不写。
+
+阿箬把铜钱压在纸边底下。那天晚上，她照旧点起小灯，把纸边一张一张叠好。叠到最后，她抽出一张最白的，裁成扇面的样子，空着，收进了抽屉的最里面。
+
+街上的人都说，扇子铺的灯总是亮到最晚。只有阿箬自己知道，灯不是为客人点的。灯是点给那些还没说出口的话的——它们在纸上睡着，等一个肯把它们读完的人。
+
+（示例完。回到书架，导入你自己的 TXT 试试吧。）`;
+
+/* ============================================================
+   状态与存储
+   ============================================================ */
+const $=s=>document.querySelector(s);
+const store={
+  get(k,d){ try{ const v=localStorage.getItem("card-reader:"+k); return v==null?d:JSON.parse(v);}catch(e){ return d; } },
+  set(k,v){ try{ localStorage.setItem("card-reader:"+k,JSON.stringify(v)); return true; }catch(e){ return false; } },
+  del(k){ try{ localStorage.removeItem("card-reader:"+k); }catch(e){} }
+};
+let settings=Object.assign({theme:"paper",fontSize:18},store.get("settings",{}));
+let book=null;   // {title,text,id,chapters,pages,index}
+
+let toastTimer;
+function toast(msg){
+  const t=$("#toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("show"),2400);
+}
+
+/* ============================================================
+   分页尺寸：按卡片实际大小和字号估算每页字数，宁可少装不溢出
+   ============================================================ */
+function charsPerPage(){
+  const stage=$("#stage");
+  const w=Math.min(innerWidth*0.82,520), h=Math.min((stage.clientHeight||innerHeight*0.7)-88,700);
+  const padX=innerWidth>=700?96:60, padY=innerWidth>=700?98:80;
+  const fs=settings.fontSize;
+  const perLine=Math.max(8,Math.floor((w-padX)/(fs*1.02)));
+  const lines=Math.max(5,Math.floor((h-padY)/(fs*1.88)));
+  return {limit:perLine*lines,perLine};
+}
+function repaginate(keepOffset){
+  const lay=charsPerPage();
+  book.pages=paginate(book.text,lay.limit,book.chapters,lay.perLine);
+  book.index=clampPage(pageAtOffset(book.pages,keepOffset||0),book.pages.length);
+}
+
+const stage=$("#stage");
+
+/* ============================================================
+   弹簧物理折扇（演化自用户提供的折扇卡片原型）
+   每张卡的 x / y / 旋转 / 缩放各挂一根弹簧：
+     a = k * (目标 - 当前) - c * 速度
+   用 requestAnimationFrame 逐帧积分。拖拽松手时手指速度
+   直接注入弹簧，所以轻甩、慢拖、半路反悔的手感各不相同，
+   而不是播一段固定时长的缓动动画。
+   ============================================================ */
+const SPRING={stiffness:250,damping:20};   // 原型默认：k=250，c=20
+const DIST_THRESHOLD=80;                    // 拖过 80px 翻页
+const VELOCITY_THRESHOLD=460;               // 或甩速达到 460px/s
+const FLICK_VELOCITY=980;                   // 按钮/键盘翻页注入的初速
+const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function stepSpring(val,vel,target,k,c,dt){
+  const acc=k*(target-val)-c*vel;
+  const nextVel=vel+acc*dt;
+  return [val+nextVel*dt,nextVel];
+}
+
+/* 相对当前页 off 张时的折扇姿态。支点在卡片下方（CSS transform-origin），
+   旋转本身就会把卡片往两侧扇开，所以横向偏移比绕中心转时给得小。 */
+function targetPose(off){
+  const s=Math.sign(off), a=Math.abs(off);
+  const pose=[ [0,0,0,1,30,1,1], [16,10,6,.95,20,1,.92],
+               [34,20,10,.90,10,1,.83], [52,30,13.5,.85,5,0,.76],
+               [68,38,16,.81,0,0,.72] ][Math.min(a,4)];
+  return {x:s*pose[0],y:pose[1],rot:s*pose[2],scale:pose[3],
+          z:pose[4],opacity:pose[5],bright:pose[6]};
+}
+
+const cardStates=new Map();   // 页码 -> {el,x,vx,tx,y,vy,ty,rot,vrot,trot,...}
+let springRaf=null, springLast=0, dragDx=0;
+
+function paintCard(st){
+  st.el.style.transform=
+    `translate(-50%,-50%) translate3d(${st.x.toFixed(2)}px,${st.y.toFixed(2)}px,0) `+
+    `scale(${st.scale.toFixed(4)}) rotate(${st.rot.toFixed(2)}deg)`;
+  st.el.style.opacity=st.opacity.toFixed(3);
+  st.el.style.filter=`brightness(${st.bright.toFixed(3)})`;
+}
+function snapCard(st){
+  st.x=st.tx; st.y=st.ty; st.rot=st.trot; st.scale=st.tscale;
+  st.opacity=st.topacity; st.bright=st.tbright;
+  st.vx=st.vy=st.vrot=st.vscale=0; paintCard(st);
+}
+
+/* 给每张在场卡片刷新弹簧目标。拖拽时邻卡会跟着手指方向微微摆动、
+   下一页轻轻抬起（原型里的 sway / lift），松手后各自弹回。 */
+function refreshTargets(){
+  const norm=Math.max(-1,Math.min(1,dragDx/110));
+  for(const [i,st] of cardStates){
+    const off=i-book.index, pose=targetPose(off);
+    const near=off!==0 && Math.abs(off)<=2;
+    st.tx=pose.x+(near?norm*9:0);
+    st.ty=pose.y;
+    st.trot=pose.rot+(near?norm*2.2:0);
+    st.tscale=pose.scale+(Math.abs(off)===1?Math.abs(norm)*0.03:0);
+    st.topacity=pose.opacity; st.tbright=pose.bright;
+    st.el.style.zIndex=(drag && off===0)?40:pose.z;
+    st.el.style.pointerEvents=pose.opacity? "":"none";
+  }
+}
+
+function springTick(now){
+  if(!springLast) springLast=now;
+  // 帧间隔封顶并切成小步积分：切后台回来或掉帧时弹簧也不会炸开
+  let dt=Math.min(0.032,Math.max(0.001,(now-springLast)/1000));
+  springLast=now;
+  const steps=Math.max(1,Math.ceil(dt/(1/240))); dt/=steps;
+  let moving=false;
+  for(const [i,st] of cardStates){
+    if(drag && i===book.index){ moving=true; paintCard(st); continue; }
+    for(let n=0;n<steps;n++){
+      [st.x,st.vx]=stepSpring(st.x,st.vx,st.tx,SPRING.stiffness,SPRING.damping,dt);
+      [st.y,st.vy]=stepSpring(st.y,st.vy,st.ty,SPRING.stiffness,SPRING.damping,dt);
+      [st.rot,st.vrot]=stepSpring(st.rot,st.vrot,st.trot,SPRING.stiffness,SPRING.damping,dt);
+      [st.scale,st.vscale]=stepSpring(st.scale,st.vscale,st.tscale,SPRING.stiffness,SPRING.damping,dt);
+      const f=Math.min(1,dt*14);
+      st.opacity+=(st.topacity-st.opacity)*f;
+      st.bright +=(st.tbright -st.bright )*f;
+    }
+    const settled=
+      Math.abs(st.x-st.tx)<0.08 && Math.abs(st.vx)<0.8 &&
+      Math.abs(st.y-st.ty)<0.08 && Math.abs(st.vy)<0.8 &&
+      Math.abs(st.rot-st.trot)<0.05 && Math.abs(st.vrot)<0.8 &&
+      Math.abs(st.scale-st.tscale)<0.0008 && Math.abs(st.vscale)<0.01 &&
+      Math.abs(st.opacity-st.topacity)<0.003 && Math.abs(st.bright-st.tbright)<0.003;
+    if(settled) snapCard(st); else { moving=true; paintCard(st); }
+  }
+  if(moving) springRaf=requestAnimationFrame(springTick);
+  else { springRaf=null; springLast=0; }
+}
+function wakeSprings(){
+  if(REDUCED){ for(const st of cardStates.values()) if(!(drag&&st===cardStates.get(book.index))) snapCard(st); return; }
+  if(!springRaf){ springLast=0; springRaf=requestAnimationFrame(springTick); }
+}
+function clearCards(){
+  stage.innerHTML=""; cardStates.clear(); dragDx=0;
+  if(springRaf){ cancelAnimationFrame(springRaf); springRaf=null; springLast=0; }
+}
+
+function makeCard(i){
+  const el=document.createElement("article");
+  el.className="card"; el.dataset.page=i;
+  const t=document.createElement("div"); t.className="text";
+  t.textContent=book.pages[i].text.replace(/^\n+/,"");
+  const n=document.createElement("div"); n.className="pageno";
+  n.textContent=(i+1)+" / "+book.pages.length;
+  el.append(t,n); return el;
+}
+function render(instant){
+  const want=new Set();
+  for(let i=book.index-4;i<=book.index+4;i++)
+    if(i>=0 && i<book.pages.length) want.add(i);
+  for(const [i,st] of [...cardStates])
+    if(!want.has(i)){ st.el.remove(); cardStates.delete(i); }
+  for(const i of want){
+    if(cardStates.has(i)) continue;
+    const el=makeCard(i); stage.append(el);
+    const pose=targetPose(i-book.index);
+    cardStates.set(i,{el,
+      x:pose.x,vx:0,tx:pose.x, y:pose.y,vy:0,ty:pose.y,
+      rot:pose.rot,vrot:0,trot:pose.rot, scale:pose.scale,vscale:0,tscale:pose.scale,
+      opacity:pose.opacity,topacity:pose.opacity, bright:pose.bright,tbright:pose.bright});
+    paintCard(cardStates.get(i));
+  }
+  refreshTargets();
+  if(instant) for(const st of cardStates.values()) snapCard(st);
+  else wakeSprings();
+  const total=book.pages.length;
+  $("#page-label").textContent=`第 ${book.index+1} / ${total} 页`;
+  $("#percent").textContent=(total<=1?100:Math.round(book.index/(total-1)*100))+"%";
+  const sl=$("#slider"); sl.max=total-1; sl.value=book.index;
+  $("#prev-btn").disabled=book.index<=0;
+  $("#next-btn").disabled=book.index>=total-1;
+}
+/* impulse: 按钮/键盘翻页时给离场卡一个初速，模拟轻甩；
+   拖拽翻页不用它——卡片身上已经带着手指的速度了。 */
+function goTo(i,instant,impulse){
+  const next=clampPage(i,book.pages.length);
+  if(next===book.index && !instant){ refreshTargets(); wakeSprings(); return; }
+  if(impulse && !instant && Math.abs(next-book.index)===1){
+    const st=cardStates.get(book.index), sign=next>book.index?-1:1;
+    if(st){
+      st.vx=Math.max(-2000,Math.min(2000,st.vx+sign*FLICK_VELOCITY));
+      st.vy=Math.min(st.vy,-70);
+      st.vrot+=sign*90;
+    }
+  }
+  book.index=next; render(instant); saveProgress();
+}
+function saveProgress(){
+  const all=store.get("progress",{});
+  all[book.id]={offset:book.pages[book.index].start,at:Date.now()};
+  const keys=Object.keys(all).sort((a,b)=>all[b].at-all[a].at).slice(0,30);
+  store.set("progress",Object.fromEntries(keys.map(k=>[k,all[k]])));
+}
+
+/* ============================================================
+   打开一本书
+   ============================================================ */
+function openBook(title,rawText,opts={}){
+  const text=normalizeText(rawText);
+  if(!text.trim()){ toast("这份文本是空的"); return; }
+  book={title:title||"未命名",text,id:bookId(title||"未命名",text),
+        chapters:findChapters(text),pages:[],index:0};
+  $("#shelf").classList.add("hidden");
+  $("#reader").classList.remove("hidden");
+  $("#book-title").textContent=book.title;
+  clearCards();
+  const saved=store.get("progress",{})[book.id];
+  repaginate(opts.offset!=null?opts.offset:(saved?saved.offset:0));
+  render(true); saveProgress();
+
+  if(opts.remember!==false){
+    // 大文件可能塞不进 localStorage：塞不下就只记进度，重新导入时自动接上
+    const ok = text.length<1500000 && store.set("last-book",{title:book.title,text});
+    if(!ok){
+      store.del("last-book");
+      store.set("last-book-meta",{title:book.title,chars:text.length});
+      if(text.length>=1500000) toast("书比较大，正文不存本机；进度已记住，重新导入会自动接上");
+    } else store.del("last-book-meta");
+  }
+  refreshResume();
+}
+function refreshResume(){
+  const last=store.get("last-book",null), meta=store.get("last-book-meta",null);
+  const btn=$("#resume-btn");
+  if(last){
+    btn.classList.remove("hidden");
+    $("#resume-title").textContent=last.title;
+    const p=store.get("progress",{})[bookId(last.title,last.text)];
+    const pct=p&&last.text.length?Math.round(p.offset/last.text.length*100):0;
+    $("#resume-meta").textContent=`最近阅读 · 已读 ${pct}%`;
+    btn.onclick=()=>openBook(last.title,last.text);
+  }else if(meta){
+    btn.classList.remove("hidden");
+    $("#resume-title").textContent=meta.title;
+    $("#resume-meta").textContent="正文太大未存本机 · 点此重新导入，自动接上进度";
+    btn.onclick=()=>$("#file").click();
+  }else btn.classList.add("hidden");
+  bounceShelfBooks();
+}
+
+/* 书架书籍弹簧弹入（原型书架弹簧 k=240、c=10.5，轻阻尼保留 Q 弹回弹）。
+   只在进场和悬停轻踢时动，停稳就停循环，不做永动呼吸，省电也不晃眼。 */
+const shelfSprings=new Map();
+let shelfRaf=null, shelfLast=0;
+function shelfTick(now){
+  if(!shelfLast) shelfLast=now;
+  let dt=Math.min(0.032,Math.max(0.001,(now-shelfLast)/1000)); shelfLast=now;
+  const steps=Math.max(1,Math.ceil(dt/(1/240))); dt/=steps;
+  let moving=false;
+  for(const sp of shelfSprings.values()){
+    const ty=sp.hovered?-9:0, ts=sp.hovered?1.04:1, tr=sp.hovered?-1.8:0;
+    for(let n=0;n<steps;n++){
+      [sp.y,sp.vy]=stepSpring(sp.y,sp.vy,ty,240,10.5,dt);
+      [sp.sx,sp.vsx]=stepSpring(sp.sx,sp.vsx,ts,264,10.5,dt);
+      [sp.sy,sp.vsy]=stepSpring(sp.sy,sp.vsy,ts,264,10.5,dt);
+      [sp.rot,sp.vrot]=stepSpring(sp.rot,sp.vrot,tr,216,10,dt);
+    }
+    sp.el.style.transform=`translate3d(0,${sp.y.toFixed(2)}px,0) scale(${sp.sx.toFixed(4)},${sp.sy.toFixed(4)}) rotate(${sp.rot.toFixed(2)}deg)`;
+    if(Math.abs(sp.y-ty)>.08||Math.abs(sp.vy)>1||Math.abs(sp.sx-ts)>.001||
+       Math.abs(sp.sy-ts)>.001||Math.abs(sp.rot-tr)>.05||Math.abs(sp.vrot)>1) moving=true;
+  }
+  if(moving) shelfRaf=requestAnimationFrame(shelfTick);
+  else { shelfRaf=null; shelfLast=0; }
+}
+function wakeShelf(){ if(!shelfRaf && shelfSprings.size){ shelfLast=0; shelfRaf=requestAnimationFrame(shelfTick); } }
+function bounceShelfBooks(){
+  const books=[...document.querySelectorAll(".shelf-book:not(.hidden)")];
+  books.forEach((el,idx)=>{
+    if(!shelfSprings.has(el)){
+      el.addEventListener("pointerenter",()=>{
+        const sp=shelfSprings.get(el); if(!sp||REDUCED) return;
+        sp.hovered=true; sp.vy-=170; sp.vrot-=26; wakeShelf();
+      });
+      el.addEventListener("pointerleave",()=>{
+        const sp=shelfSprings.get(el); if(sp){ sp.hovered=false; wakeShelf(); }
+      });
+    }
+    if(REDUCED){ el.style.transform=""; shelfSprings.delete(el); return; }
+    const dir=idx%2? -1:1;
+    // 从层板上方带着挤压形变落下，逐本错峰（初值取自原型落架）
+    setTimeout(()=>{
+      shelfSprings.set(el,{el,y:-26,vy:210,sx:1.18,vsx:-2.4,sy:.78,vsy:3.1,
+                           rot:dir*6,vrot:-dir*52,hovered:false});
+      wakeShelf();
+    },idx*85);
+  });
+}
+
+/* TXT 解码：先严格 UTF-8，不行再按 GB18030（兼容 GBK） */
+async function readTxt(file){
+  const buf=await file.arrayBuffer();
+  try{ return new TextDecoder("utf-8",{fatal:true}).decode(buf); }
+  catch(e){ return new TextDecoder("gb18030").decode(buf); }
+}
+async function importFile(file){
+  if(!file) return;
+  try{
+    const text=await readTxt(file);
+    openBook(file.name.replace(/\.txt$/i,""),text);
+  }catch(e){ toast("这个文件没能读出来，换个 TXT 试试"); }
+}
+
+/* ============================================================
+   交互
+   ============================================================ */
+$("#pick-btn").onclick=()=>$("#file").click();
+$("#file").onchange=e=>{ importFile(e.target.files[0]); e.target.value=""; };
+$("#sample-btn").onclick=()=>openBook(SAMPLE_TITLE,SAMPLE);
+$("#paste-btn").onclick=()=>{
+  const t=$("#paste-text").value;
+  if(!t.trim()){ toast("先粘贴一点文字吧"); return; }
+  openBook($("#paste-title").value.trim()||"粘贴的文本",t);
+};
+addEventListener("dragover",e=>{ e.preventDefault(); document.body.classList.add("dragging"); });
+addEventListener("dragleave",e=>{ if(!e.relatedTarget) document.body.classList.remove("dragging"); });
+addEventListener("drop",e=>{
+  e.preventDefault(); document.body.classList.remove("dragging");
+  importFile(e.dataTransfer.files[0]);
+});
+
+$("#back-btn").onclick=()=>{
+  $("#reader").classList.add("hidden");
+  $("#shelf").classList.remove("hidden");
+  refreshResume();
+};
+$("#prev-btn").onclick=()=>goTo(book.index-1,false,true);
+$("#next-btn").onclick=()=>goTo(book.index+1,false,true);
+$("#slider").onchange=e=>goTo(+e.target.value,true);
+addEventListener("keydown",e=>{
+  if(!book || $("#reader").classList.contains("hidden")) return;
+  if(/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  if(e.key==="ArrowRight"||e.key==="PageDown"||e.key===" "){ e.preventDefault(); goTo(book.index+1,false,true); }
+  if(e.key==="ArrowLeft"||e.key==="PageUp"){ e.preventDefault(); goTo(book.index-1,false,true); }
+  if(e.key==="Escape") closeSheets();
+});
+
+/* 拖动 / 点按翻页：跟手拖动，松手把手指速度注入弹簧 */
+let drag=null;
+function releaseVelocity(samples){
+  const now=performance.now();
+  const recent=samples.filter(s=>now-s.t<=85);
+  if(recent.length<2) return {vx:0,vy:0};
+  const a=recent[0], b=recent[recent.length-1], dt=(b.t-a.t)/1000;
+  if(dt<0.008) return {vx:0,vy:0};
+  return {vx:(b.x-a.x)/dt, vy:(b.y-a.y)/dt};
+}
+stage.addEventListener("pointerdown",e=>{
+  if(!book) return;
+  const st=cardStates.get(book.index); if(!st) return;
+  drag={x0:e.clientX,y0:e.clientY,dx:0,dy:0,
+        grabX:st.x,grabY:st.y,pointerId:e.pointerId,
+        samples:[{x:e.clientX,y:e.clientY,t:performance.now()}]};
+  st.vx=st.vy=st.vrot=st.vscale=0;
+  st.el.classList.add("dragging");
+  stage.setPointerCapture(e.pointerId);
+  refreshTargets(); wakeSprings();
+});
+stage.addEventListener("pointermove",e=>{
+  if(!drag || e.pointerId!==drag.pointerId) return;
+  drag.samples.push({x:e.clientX,y:e.clientY,t:performance.now()});
+  if(drag.samples.length>12) drag.samples.shift();
+  drag.dx=e.clientX-drag.x0; drag.dy=e.clientY-drag.y0;
+  const st=cardStates.get(book.index); if(!st) return;
+  // 到头了就给一点阻尼，别把卡片拖飞
+  let dx=drag.dx;
+  if((dx<0&&book.index>=book.pages.length-1)||(dx>0&&book.index<=0)) dx*=0.25;
+  dragDx=dx;
+  st.x=drag.grabX+dx;
+  st.y=drag.grabY+drag.dy*0.24;
+  st.rot=Math.max(-16,Math.min(16,dx*0.07));
+  st.scale=1.02;
+  refreshTargets(); paintCard(st); wakeSprings();
+});
+function endDrag(e){
+  if(!drag || (e.pointerId!==undefined && e.pointerId!==drag.pointerId)) return;
+  const {dx,x0,samples}=drag;
+  const st=cardStates.get(book.index);
+  drag=null; dragDx=0;
+  if(st){
+    st.el.classList.remove("dragging");
+    const {vx,vy}=releaseVelocity(samples);
+    // 速度继承：甩多快，弹簧就带着多快的初速继续跑
+    const atEdge=(vx<0&&book.index>=book.pages.length-1)||(vx>0&&book.index<=0);
+    st.vx=Math.max(-2200,Math.min(2200,atEdge?vx*0.25:vx));
+    st.vy=vy*0.24;
+    st.vrot=Math.max(-260,Math.min(260,vx*0.07));
+    const byFlick=Math.abs(vx)>=VELOCITY_THRESHOLD && Math.abs(dx)>=16;
+    const byDist=Math.abs(dx)>=DIST_THRESHOLD;
+    if(byFlick||byDist){
+      const dir=byFlick?Math.sign(vx):Math.sign(dx);
+      // 向左甩读下一页，向右甩回上一页；到头则只弹回
+      if(dir<0 && book.index<book.pages.length-1) return goTo(book.index+1);
+      if(dir>0 && book.index>0) return goTo(book.index-1);
+      refreshTargets(); wakeSprings(); return;
+    }
+  }
+  if(Math.abs(dx)<8){                       // 点按：左三分之一回退，右三分之一前进
+    const r=stage.getBoundingClientRect(), x=(x0-r.left)/r.width;
+    if(x<0.34) return goTo(book.index-1,false,true);
+    if(x>0.66) return goTo(book.index+1,false,true);
+  }
+  refreshTargets(); wakeSprings();          // 没拖够，带着惯性弹回去
+}
+stage.addEventListener("pointerup",endDrag);
+stage.addEventListener("pointercancel",endDrag);
+
+/* 目录 */
+function openToc(){
+  const list=$("#toc-list"); list.innerHTML="";
+  const items = book.chapters.length
+    ? book.chapters.map(c=>({label:c.title,page:pageAtOffset(book.pages,c.offset)}))
+    : Array.from({length:Math.ceil(book.pages.length/10)},(_,i)=>
+        ({label:`第 ${i*10+1} 页`,page:Math.min(i*10,book.pages.length-1)}));
+  let nowEl=null;
+  items.forEach((it,i)=>{
+    const b=document.createElement("button"); b.className="toc-item";
+    const next=items[i+1];
+    if(book.index>=it.page && (!next||book.index<next.page)){ b.classList.add("now"); nowEl=b; }
+    const s=document.createElement("span"); s.textContent=it.label;
+    const n=document.createElement("small"); n.textContent=(it.page+1)+" 页";
+    b.append(s,n);
+    b.onclick=()=>{ closeSheets(); goTo(it.page,true); };
+    list.append(b);
+  });
+  showSheet("#toc-sheet");
+  if(nowEl) setTimeout(()=>nowEl.scrollIntoView({block:"center"}),60);
+}
+$("#toc-btn").onclick=openToc;
+$("#jump-btn").onclick=()=>{
+  const n=parseInt($("#jump-input").value,10);
+  if(!Number.isFinite(n)){ toast("输入一个页码吧"); return; }
+  closeSheets(); goTo(n-1,true); $("#jump-input").value="";
+};
+
+/* 设置 */
+function applySettings(){
+  document.documentElement.dataset.theme=settings.theme;
+  document.documentElement.style.setProperty("--font-size",settings.fontSize+"px");
+  $("#font-label").textContent=settings.fontSize+"px";
+  for(const b of $("#theme-seg").children) b.classList.toggle("on",b.dataset.theme===settings.theme);
+  store.set("settings",settings);
+}
+$("#set-btn").onclick=()=>showSheet("#set-sheet");
+$("#theme-seg").onclick=e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  settings.theme=b.dataset.theme; applySettings();
+};
+function setFont(d){
+  const next=Math.min(24,Math.max(15,settings.fontSize+d));
+  if(next===settings.fontSize) return;
+  settings.fontSize=next; applySettings();
+  if(book){ const off=book.pages[book.index].start; clearCards(); repaginate(off); render(true); }
+}
+$("#font-minus").onclick=()=>setFont(-1);
+$("#font-plus").onclick=()=>setFont(1);
+
+function showSheet(sel){ closeSheets(); $(sel).classList.add("open"); $("#scrim").classList.add("open"); }
+function closeSheets(){
+  for(const el of document.querySelectorAll(".sheet")) el.classList.remove("open");
+  $("#scrim").classList.remove("open");
+}
+$("#scrim").onclick=closeSheets;
+
+/* 尺寸变化时按当前阅读位置重新分页 */
+let resizeTimer, lastW=innerWidth, lastH=innerHeight;
+addEventListener("resize",()=>{
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{
+    if(!book || (Math.abs(innerWidth-lastW)<40 && Math.abs(innerHeight-lastH)<80)) return;
+    lastW=innerWidth; lastH=innerHeight;
+    const off=book.pages[book.index].start;
+    clearCards(); repaginate(off); render(true);
+  },220);
+});
+
+applySettings();
+refreshResume();
+</script>
+</body>
+</html>
