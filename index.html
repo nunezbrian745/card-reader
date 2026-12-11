@@ -458,6 +458,11 @@ const SPRING={stiffness:250,damping:20};   // 原型默认：k=250，c=20
 const DIST_THRESHOLD=80;                    // 拖过 80px 翻页
 const VELOCITY_THRESHOLD=460;               // 或甩速达到 460px/s
 const FLICK_VELOCITY=980;                   // 按钮/键盘翻页注入的初速
+/* 左右拖动的立体翻转：平面折扇倾斜之外再叠一层透视 rotateY。
+   向左拖像翻书页一样右侧抬向读者（rotateY 为负），向右拖反之；
+   每拖 1px 转 0.28°（拖到 80px 翻页线约 22°），封顶 32°——立体感明显，但远不到镜像、文字始终可读。
+   rotateY 也是弹簧的一维：松手带着手指速度弹回或随翻页归位。 */
+const ROTATE_Y_PER_PX=0.28, ROTATE_Y_MAX=32, CARD_PERSPECTIVE=1100;
 const REDUCED=matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function stepSpring(val,vel,target,k,c,dt){
@@ -483,14 +488,15 @@ let springRaf=null, springLast=0, dragDx=0;
 function paintCard(st){
   st.el.style.transform=
     `translate(-50%,-50%) translate3d(${st.x.toFixed(2)}px,${st.y.toFixed(2)}px,0) `+
+    `perspective(${CARD_PERSPECTIVE}px) rotateY(${st.ry.toFixed(2)}deg) `+
     `scale(${st.scale.toFixed(4)}) rotate(${st.rot.toFixed(2)}deg)`;
   st.el.style.opacity=st.opacity.toFixed(3);
   st.el.style.filter=`brightness(${st.bright.toFixed(3)})`;
 }
 function snapCard(st){
-  st.x=st.tx; st.y=st.ty; st.rot=st.trot; st.scale=st.tscale;
+  st.x=st.tx; st.y=st.ty; st.rot=st.trot; st.ry=st.try_; st.scale=st.tscale;
   st.opacity=st.topacity; st.bright=st.tbright;
-  st.vx=st.vy=st.vrot=st.vscale=0; paintCard(st);
+  st.vx=st.vy=st.vrot=st.vry=st.vscale=0; paintCard(st);
 }
 
 /* 给每张在场卡片刷新弹簧目标。拖拽时邻卡会跟着手指方向微微摆动、
@@ -503,6 +509,7 @@ function refreshTargets(){
     st.tx=pose.x+(near?norm*9:0);
     st.ty=pose.y;
     st.trot=pose.rot+(near?norm*2.2:0);
+    st.try_=0;   // 立体翻转只在拖动/甩动时出现，静止姿态永远正对读者
     st.tscale=pose.scale+(Math.abs(off)===1?Math.abs(norm)*0.03:0);
     st.topacity=pose.opacity; st.tbright=pose.bright;
     st.el.style.zIndex=(drag && off===0)?40:pose.z;
@@ -523,6 +530,7 @@ function springTick(now){
       [st.x,st.vx]=stepSpring(st.x,st.vx,st.tx,SPRING.stiffness,SPRING.damping,dt);
       [st.y,st.vy]=stepSpring(st.y,st.vy,st.ty,SPRING.stiffness,SPRING.damping,dt);
       [st.rot,st.vrot]=stepSpring(st.rot,st.vrot,st.trot,SPRING.stiffness,SPRING.damping,dt);
+      [st.ry,st.vry]=stepSpring(st.ry,st.vry,st.try_,SPRING.stiffness,SPRING.damping,dt);
       [st.scale,st.vscale]=stepSpring(st.scale,st.vscale,st.tscale,SPRING.stiffness,SPRING.damping,dt);
       const f=Math.min(1,dt*14);
       st.opacity+=(st.topacity-st.opacity)*f;
@@ -532,6 +540,7 @@ function springTick(now){
       Math.abs(st.x-st.tx)<0.08 && Math.abs(st.vx)<0.8 &&
       Math.abs(st.y-st.ty)<0.08 && Math.abs(st.vy)<0.8 &&
       Math.abs(st.rot-st.trot)<0.05 && Math.abs(st.vrot)<0.8 &&
+      Math.abs(st.ry-st.try_)<0.05 && Math.abs(st.vry)<0.8 &&
       Math.abs(st.scale-st.tscale)<0.0008 && Math.abs(st.vscale)<0.01 &&
       Math.abs(st.opacity-st.topacity)<0.003 && Math.abs(st.bright-st.tbright)<0.003;
     if(settled) snapCard(st); else { moving=true; paintCard(st); }
@@ -569,7 +578,8 @@ function render(instant){
     const pose=targetPose(i-book.index);
     cardStates.set(i,{el,
       x:pose.x,vx:0,tx:pose.x, y:pose.y,vy:0,ty:pose.y,
-      rot:pose.rot,vrot:0,trot:pose.rot, scale:pose.scale,vscale:0,tscale:pose.scale,
+      rot:pose.rot,vrot:0,trot:pose.rot, ry:0,vry:0,try_:0,
+      scale:pose.scale,vscale:0,tscale:pose.scale,
       opacity:pose.opacity,topacity:pose.opacity, bright:pose.bright,tbright:pose.bright});
     paintCard(cardStates.get(i));
   }
@@ -594,6 +604,7 @@ function goTo(i,instant,impulse){
       st.vx=Math.max(-2000,Math.min(2000,st.vx+sign*FLICK_VELOCITY));
       st.vy=Math.min(st.vy,-70);
       st.vrot+=sign*90;
+      if(!REDUCED) st.vry=Math.max(-320,Math.min(320,st.vry+sign*300));  // 轻微立体翻转，峰值约 9°
     }
   }
   book.index=next; render(instant); saveProgress();
@@ -763,7 +774,7 @@ stage.addEventListener("pointerdown",e=>{
   drag={x0:e.clientX,y0:e.clientY,dx:0,dy:0,
         grabX:st.x,grabY:st.y,pointerId:e.pointerId,
         samples:[{x:e.clientX,y:e.clientY,t:performance.now()}]};
-  st.vx=st.vy=st.vrot=st.vscale=0;
+  st.vx=st.vy=st.vrot=st.vry=st.vscale=0;
   st.el.classList.add("dragging");
   stage.setPointerCapture(e.pointerId);
   refreshTargets(); wakeSprings();
@@ -781,6 +792,8 @@ stage.addEventListener("pointermove",e=>{
   st.x=drag.grabX+dx;
   st.y=drag.grabY+drag.dy*0.24;
   st.rot=Math.max(-16,Math.min(16,dx*0.07));
+  // 立体翻转跟阻尼后的位移走：首尾页拖不动时翻转也自然变小
+  st.ry=REDUCED?0:Math.max(-ROTATE_Y_MAX,Math.min(ROTATE_Y_MAX,dx*ROTATE_Y_PER_PX));
   st.scale=1.02;
   refreshTargets(); paintCard(st); wakeSprings();
 });
@@ -797,6 +810,8 @@ function endDrag(e){
     st.vx=Math.max(-2200,Math.min(2200,atEdge?vx*0.25:vx));
     st.vy=vy*0.24;
     st.vrot=Math.max(-260,Math.min(260,vx*0.07));
+    // rotateY 同样继承手指速度（用阻尼后的 vx，首尾页不甩过头），封顶防翻成镜像
+    st.vry=REDUCED?0:Math.max(-320,Math.min(320,st.vx*ROTATE_Y_PER_PX));
     const byFlick=Math.abs(vx)>=VELOCITY_THRESHOLD && Math.abs(dx)>=16;
     const byDist=Math.abs(dx)>=DIST_THRESHOLD;
     if(byFlick||byDist){
